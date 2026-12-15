@@ -10,6 +10,14 @@ Host filter for Vast.ai + background checkpoint watcher for R2/S3. MIT licensed,
 2. **`ckpt-watcher.sh`** — background uploader that only syncs checkpoints marked complete, so a mid-save
    crash never corrupts remote storage.
 
+These scripts filter hosts at rent time and upload finished checkpoints to R2/S3. They do **not** rent a
+replacement when the host dies, enforce a dollar cap, or stop a hung GPU at 0% utilization.
+
+If you want that watched without staying up: paste the launch command (no API keys) at
+[nomadgpu.com/try](https://nomadgpu.com/try) — recovery log first, no signup form on that page. For the first
+two pilots we run the kill-test on our Vast.ai account; a restricted key is asked only after you are approved,
+together with that run's log. Open weights only; not for customers in Russia or Belarus.
+
 ---
 
 ## Why these exist
@@ -123,17 +131,37 @@ backups, but **a script inside a dead container cannot replace its own machine**
 | Silent GPU hang (0% util, still billing) | Keeps billing until you notice | Detects lost/idle GPU and migrates or stops |
 | Runaway bill overnight | Manual monitoring | Hard dollar caps per job / day / week / month |
 
+## FAQ
+
+### Why did a cheap Vast host cost more than the GPU hour?
+
+Vast bills GPU time and traffic separately. On one QLoRA run (Qwen2.5-7B, 300 steps, one RTX 4090) the GPU line
+was about $0.13 and the download line about $0.66, so the invoice was $0.81. A later run of the same class, with
+`inet_down_cost` in the filter, was about $0.19. One job each. Filter `inet_down_cost` and `inet_up_cost` before
+you sort by `dph_total`.
+
+### How do I check the GPU is the one I asked for?
+
+`vastai show instances` returns the offer's `gpu_name`. After the container is up, `nvidia-smi` inside it is the
+machine's answer. Compare them before `docker pull` of a large image. Do not leave unknown query flags in the
+search: in a public SkyPilot report (Nov 2026, issue 11308) leftover `chunked` / `georegion` flags made `gpu_name`
+inert, and a 5060 Ti request came back as a 5090. That measurement is theirs, not this repo's.
+
+### What does Stop do to the bill?
+
+Stop keeps the disk. Destroy removes the instance. On a short dead-man test the idle disk was about $0.036/hr
+while the GPU was about $0.44/hr. If the finished checkpoints are already in object storage, Destroy is the one
+that stops the disk line. A script inside the container cannot click Destroy after the container is dead.
+
 ## Origin
 
-Extracted from [NomadGPU](https://nomadgpu.com) — a small managed watchdog I run on top of a user's own Vast.ai
-account (restricted 5-permission API key, zero markup on compute; live recovery telemetry at
+Extracted from [NomadGPU](https://nomadgpu.com) — a small managed watchdog on a user's own Vast.ai account
+(restricted 5-permission API key, zero markup on compute; live recovery telemetry at
 [status.nomadgpu.com/s/status](https://status.nomadgpu.com/s/status)).
 
-If you don't want to maintain your own external supervisor, `nomadgpu dry-run` (~$0.10–$0.50 in Vast compute)
-tests a live failover on your setup, and the first 14 days are free — either
-[sign up](https://app.nomadgpu.com/portal/signup) or email your training command to
-[ops@nomadgpu.com](mailto:ops@nomadgpu.com?subject=NomadGPU%20pilot%20config) and I'll wrap it the same
-business day.
+If you don't want to maintain your own external supervisor: start at
+[nomadgpu.com/try](https://nomadgpu.com/try) (recovery log + send launch command, no key on the page). After
+approval, a restricted key + 14 days on the fee. Or email [ops@nomadgpu.com](mailto:ops@nomadgpu.com?subject=NomadGPU%20job).
 
 Issues and PRs welcome — especially host-selection heuristics: what signals do you use to spot a bad 4090 before
 renting?
